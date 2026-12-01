@@ -1,17 +1,28 @@
+import threading
 from logging import getLogger
 from pymongo import MongoClient
 
 logger = getLogger(__name__)
 clients = {}
+_clients_lock = threading.Lock()
 
 
 def connect(db, **kwargs):
-    try:
-        return clients[db]
-    except KeyError:
-        logger.debug('New MongoClient connection')
-        clients[db] = MongoClient(**kwargs, connect=False)
-    return clients[db]
+    """
+    Return the MongoClient shared by every Django connection to `db`.
+
+    MongoClient is thread-safe and keeps its own connection pool, so one
+    instance per database lives for the whole process. Django connections
+    must not close it: other threads may be using it, and since PyMongo 4
+    a closed MongoClient cannot be used again.
+    """
+    with _clients_lock:
+        try:
+            return clients[db]
+        except KeyError:
+            logger.debug('New MongoClient connection')
+            client = clients[db] = MongoClient(**kwargs, connect=False)
+            return client
 
 
 class Error(Exception):  # NOQA: StandardError undefined on PY3
