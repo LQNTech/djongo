@@ -13,7 +13,6 @@ class DatabaseCreation(BaseDatabaseCreation):
             host = self.connection.settings_dict['CLIENT']['host']
         except KeyError:
             host = None
-        client = self.connection.client_connection
         if not keepdb:
             self._destroy_test_db(target_database_name, verbosity)
             args = [
@@ -39,5 +38,5 @@ class DatabaseCreation(BaseDatabaseCreation):
             subprocess.run(args)
             shutil.rmtree('dump')
 
-        print('Closing cloned connection')
-        client.close()
+        # The MongoClient is shared with this connection and is not closed
+        # here: since PyMongo 4 a closed MongoClient cannot be reused.
