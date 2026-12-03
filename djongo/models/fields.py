@@ -774,7 +774,9 @@ def create_reverse_array_reference_manager(superclass, rel):
         def add(self, *objs):
             _filter = self._make_filter(*objs)
             lh_field, rh_field = self.field.related_fields[0]
-            self.mongo_update_one(
+            # The filter matches every obj, so update all of them (the old
+            # Collection.update() without multi=True only updated the first).
+            self.mongo_update_many(
                 _filter,
                 {
                     '$addToSet': {
