@@ -16,7 +16,7 @@ def _get_subcollections(collection):
     Returns all sub-collections of `collection`.
     """
     # XXX: Use the MongoDB API for this once it exists.
-    for name in collection.database.collection_names():
+    for name in collection.database.list_collection_names():
         cleaned = name[:name.rfind('.')]
         if cleaned != collection.name and cleaned.startswith(collection.name):
             yield cleaned
@@ -117,7 +117,10 @@ class GridFSStorage(Storage):
         """
         gridfs, filename = self._get_gridfs(path)
         assert not filename
-        subcollections = _get_subcollections(gridfs.__getattribute__('__collection'))
+        # GridFS does not expose its collection (the private attribute is
+        # named differently in PyMongo 3 and 4), so look it up by name.
+        collection = self._db[self._get_collection_name(path)]
+        subcollections = _get_subcollections(collection)
         return set(c.split('.')[-1] for c in subcollections), gridfs.list()
 
     def size(self, path):
@@ -157,15 +160,23 @@ class GridFSStorage(Storage):
         Returns a :class:`~gridfs.GridFS` using the sub-collection for
         `path`.
         """
-        path, filename = os.path.split(path)
-        path = os.path.join(self.collection, self.location, path.strip(os.sep))
-        collection_name = path.replace(os.sep, '.').strip('.')
+        _, filename = os.path.split(path)
+        collection_name = self._get_collection_name(path)
 
         if not hasattr(self, '_db'):
             from django.db import connections
             self._db = connections[self.database].connection
 
         return GridFS(self._db, collection_name), filename
+
+    def _get_collection_name(self, path):
+        """
+        Returns the name of the sub-collection that holds the files of the
+        folder of `path`.
+        """
+        path, _ = os.path.split(path)
+        path = os.path.join(self.collection, self.location, path.strip(os.sep))
+        return path.replace(os.sep, '.').strip('.')
 
     def get_accessed_time(self, name):
         pass

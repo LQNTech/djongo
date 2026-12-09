@@ -18,6 +18,23 @@ from .schema import DatabaseSchemaEditor
 logger = getLogger(__name__)
 
 
+def _uuid_representation_configured(connection_params):
+    """
+    True if uuidRepresentation is set as a MongoClient keyword or in the
+    connection string(s) given as `host`.
+    """
+    if any(key.lower() == 'uuidrepresentation' for key in connection_params):
+        return True
+    hosts = connection_params.get('host') or []
+    if isinstance(hosts, str):
+        hosts = [hosts]
+    return any(
+        'uuidrepresentation=' in host.lower()
+        for host in hosts
+        if isinstance(host, str)
+    )
+
+
 class CachedCollections(set):
 
     def __init__(self, database):
@@ -166,13 +183,18 @@ class DatabaseWrapper(BaseDatabaseWrapper):
 
         connection_params['document_class'] = OrderedDict
         # connection_params['tz_aware'] = True
-        # To prevent leaving unclosed connections behind,
-        # client_conn must be closed before a new connection
-        # is created.
-        if self.client_connection is not None:
-            self.client_connection.close()
-            logger.debug('Existing MongoClient connection closed')
 
+        # PyMongo 4 changed the default UUID representation from
+        # PYTHON_LEGACY to UNSPECIFIED, which can neither encode uuid.UUID
+        # values (UUIDField, since has_native_uuid_field is True) nor decode
+        # the UUIDs already stored by PyMongo 3. Keep PyMongo 3's default
+        # unless the settings choose one.
+        if not _uuid_representation_configured(connection_params):
+            connection_params['uuidRepresentation'] = 'pythonLegacy'
+
+        # The MongoClient is shared by every connection to this database
+        # and is never closed here (see database.connect), so it is reused
+        # instead of being closed and reopened.
         self.client_connection = Database.connect(db=name, **connection_params)
         logger.debug('New Database connection')
 
@@ -203,12 +225,14 @@ class DatabaseWrapper(BaseDatabaseWrapper):
 
     def _close(self):
         """
-        Closes the client connection to the database.
+        Releases this Django connection.
+
+        The MongoClient is left open: it is shared with the other
+        connections (threads) to the same database, and since PyMongo 4 a
+        closed MongoClient raises InvalidOperation instead of reconnecting.
+        Its pool keeps the sockets, so the next connection reuses them.
         """
-        if self.connection is not None:
-            with self.wrap_database_errors:
-                self.connection.client.close()
-                logger.debug('MongoClient connection closed')
+        logger.debug('Djongo connection released')
 
     def _rollback(self):
         raise Error
